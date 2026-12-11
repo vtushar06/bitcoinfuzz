@@ -1,7 +1,12 @@
 package bitcoinj
 
 import bitcoinfuzz.BfResult
+import org.bitcoinj.base.AddressParser
 import org.bitcoinj.base.BitcoinNetwork
+import org.bitcoinj.base.LegacyAddress
+import org.bitcoinj.base.ScriptType
+import org.bitcoinj.base.SegwitAddress
+import org.bitcoinj.base.exceptions.AddressFormatException
 import org.bitcoinj.crypto.DeterministicKey
 import org.bitcoinj.crypto.HDKeyDerivation
 import java.math.BigInteger
@@ -125,4 +130,55 @@ object Wrapper {
             null
         }
     }
+
+    /**
+     * Mainnet only, same pin as the other address_parse modules. bitcoinj has no
+     * script type for witness versions 2..16; those still decode, so the program
+     * is reported for comparison. A v1 program that is not 32 bytes is rejected
+     * by SegwitAddress itself.
+     */
+    @JvmStatic
+    fun parseAddress(data: ByteArray): BfResult {
+        if (data.any { it < 0 }) {
+            return BfResult.fail("INVALID")
+        }
+        val text = String(data, Charsets.US_ASCII)
+        val address =
+            try {
+                AddressParser.getDefault(BitcoinNetwork.MAINNET).parseAddress(text)
+            } catch (_: AddressFormatException) {
+                return BfResult.fail("INVALID")
+            }
+        return when (address) {
+            is LegacyAddress -> {
+                val prefix =
+                    when (address.outputScriptType) {
+                        ScriptType.P2PKH -> "PKH:"
+                        ScriptType.P2SH -> "SH:"
+                        else -> return BfResult.fail("INVALID")
+                    }
+                BfResult.ok(prefix + address.toString())
+            }
+            is SegwitAddress -> {
+                val version = address.witnessVersion
+                if (version == 0 || version == 1) {
+                    val prefix =
+                        when (address.outputScriptType) {
+                            ScriptType.P2WPKH -> "WPKH:"
+                            ScriptType.P2WSH -> "WSH:"
+                            ScriptType.P2TR -> "TR:"
+                            else -> return BfResult.fail("INVALID")
+                        }
+                    BfResult.ok(prefix + address.toString())
+                } else {
+                    BfResult.ok(
+                        "WITNESS_UNKNOWN:v$version:" + hex(address.witnessProgram),
+                    )
+                }
+            }
+            else -> BfResult.fail("INVALID")
+        }
+    }
+
+    private fun hex(bytes: ByteArray): String = bytes.joinToString(separator = "") { "%02x".format(it.toInt() and 0xff) }
 }
